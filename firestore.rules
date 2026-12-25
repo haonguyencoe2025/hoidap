@@ -1,0 +1,120 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Quản trị viên: số 0913294532 (đuôi @qltt.vn). Đổi nếu cần.
+    function isAdmin() {
+      return signedIn() && request.auth.token.email == '0913294532@qltt.vn';
+    }
+
+    // Hồ sơ người dùng: chỉ tự tạo hồ sơ của chính mình, không sửa được sau đó.
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'unit', 'phone', 'created'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.unit is string && request.resource.data.unit.size() > 0;
+      allow update, delete: if false;
+    }
+
+    // Câu hỏi
+    match /questions/{qid} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(
+             ['cat', 'title', 'd', 'tags', 'by', 'unit', 'authorUid', 'at',
+              'answerCount', 'status', 'follow', 'attachments', 'reportCount'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0
+        && request.resource.data.tags is list
+        && request.resource.data.tags.size() <= 6
+        && request.resource.data.attachments is list
+        && request.resource.data.attachments.size() <= 4
+        && request.resource.data.status == 'open'
+        && request.resource.data.answerCount == 0
+        && request.resource.data.reportCount == 0;
+
+      // Admin sửa tự do. Người khác chỉ đổi theo dõi, số trả lời, trạng thái, số báo cáo,
+      // và không tự gán được trạng thái "official".
+      allow update: if isAdmin()
+        || (signedIn()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['follow', 'answerCount', 'status', 'reportCount'])
+            && (request.resource.data.status != 'official' || resource.data.status == 'official'));
+
+      allow delete: if isAdmin();
+
+      // Trả lời
+      match /answers/{aid} {
+        allow read: if signedIn();
+
+        allow create: if signedIn()
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(
+               ['authorUid', 'name', 'unit', 'text', 'at', 'official', 'helpful', 'attachments', 'reportCount'])
+          && request.resource.data.official == false
+          && request.resource.data.helpful == []
+          && request.resource.data.reportCount == 0
+          && request.resource.data.attachments is list
+          && request.resource.data.attachments.size() <= 4
+          && request.resource.data.text is string
+          && (request.resource.data.text.size() > 0 || request.resource.data.attachments.size() > 0);
+
+        // Mọi người đăng nhập: bình chọn hữu ích và tăng số báo cáo.
+        // Admin: đánh dấu đáp án chính thức, đặt lại số báo cáo.
+        allow update: if (isAdmin() && request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['official', 'helpful', 'reportCount']))
+          || (signedIn() && request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['helpful', 'reportCount']));
+
+        allow delete: if isAdmin();
+
+        // Báo cáo trên trả lời
+        match /reports/{rid} {
+          allow read: if signedIn();
+          allow create: if signedIn()
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['uid', 'target', 'at']);
+          allow update: if false;
+          allow delete: if isAdmin();
+        }
+      }
+
+      // Báo cáo trên câu hỏi (và trả lời, lưu theo target)
+      match /reports/{rid} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'target', 'at']);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Sự kiện thông báo
+    match /events/{eid} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['type', 'qid', 'title', 'by', 'authorUid', 'at'])
+        && request.resource.data.type in ['question', 'answer', 'official']
+        && (request.resource.data.type != 'official' || isAdmin());
+      allow update, delete: if false;
+    }
+
+    // Nhật ký hoạt động: chỉ quản trị viên được đọc
+    match /log/{lid} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'by', 'text', 'at']);
+      allow update, delete: if false;
+    }
+  }
+}
