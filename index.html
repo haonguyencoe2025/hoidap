@@ -520,6 +520,7 @@ const hdr = document.getElementById('hdr');
 
 /* ================= LẮNG NGHE DỮ LIỆU ================= */
 function startListeners(){
+  presStart();
   if (!unsub.q) unsub.q = db.collection('questions').orderBy('at','desc').onSnapshot(s => {
     questions = s.docs.map(d => ({ id:d.id, ...d.data() }));
     refresh();
@@ -545,6 +546,7 @@ function startListeners(){
   }, e => toast(e.message, true));
 }
 function stopAll(){
+  presStop();
   Object.keys(unsub).forEach(k => { if (unsub[k]){ unsub[k](); unsub[k] = null; } });
   if (unsub.a){ unsub.a(); unsub.a = null; }
   questions = []; answers = []; events = []; logs = [];
@@ -588,7 +590,7 @@ auth.onAuthStateChanged(async u => {
 function getLS(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function setLS(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
 function setMode(m){ mode = m; }
-function logout(){ auth.signOut(); }
+async function logout(){ try { await logOnly('Đăng xuất'); } catch(e){} await presBeat(false); auth.signOut(); }
 
 async function submitAuth(e){
   e.preventDefault();
@@ -662,7 +664,7 @@ function renderMain(){
   app.innerHTML = views[view]();
   if (view === 'list') drawList();
   if (view === 'detail'){ drawDetail(); drawAnswers(); drawRelated(); }
-  if (view === 'admin') drawAdmin();
+  if (view === 'admin'){ drawAdmin(); monMount(); bkMount(); }
   if (view === 'ask') updateProgress();
 }
 async function toggleTheme(){
@@ -1322,6 +1324,8 @@ function adminView(){
   if (!isAdmin()) return '<div class="container narrow"><div class="empty"><b>Chỉ quản trị viên được truy cập.</b></div></div>';
   return `<div class="container narrow">
     <div class="page-head"><h1>Kiểm duyệt</h1><p>Xử lý nội dung bị báo cáo, theo dõi hoạt động và xuất dữ liệu.</p></div>
+    <div id="mon"></div>
+    <div id="bk"></div>
     <div class="sect-h"><h2>Hàng đợi báo cáo</h2><span class="count" id="qcount"></span></div>
     <div id="queue"><div class="empty"><b>Đang tải…</b></div></div>
     <div class="sect-h"><h2>Nhật ký hoạt động</h2><button class="btn btn-ghost btn-sm" onclick="exportCsv()">${ico('file',15)} Xuất CSV</button></div>
@@ -1375,6 +1379,226 @@ function exportCsv(){
   a.click();
   logOnly('Xuất file CSV');
   toast('Đã xuất file CSV, mở bằng Excel để xem.');
+}
+
+/* ================= ONLINE, TRUY CẬP, KHO LƯU TRỮ ================= */
+const BEAT = 120000, ONLINE_MS = 270000, QUOTA_GB = 5; // QUOTA_GB: mức tham chiếu, sửa theo gói của bạn
+let presTimer = null, monTimer = null, files = [];
+const dayKey = t => new Date(t).toLocaleDateString('sv-SE');
+const size = b => b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : b >= 1048576 ? (b/1048576).toFixed(2)+' MB' : (b/1024).toFixed(1)+' KB';
+
+async function presBeat(on){
+  if (!me || !profile) return;
+  try {
+    await db.collection('presence').doc(me.uid).set({ name:profile.name||'', unit:profile.unit||'', phone:profile.phone||'', on, at:FV.serverTimestamp() }, { merge:true });
+  } catch(e){ console.warn(e); }
+}
+async function countVisit(){
+  const k = 'qltt_visit_' + me.uid, last = Number(getLS(k) || 0);
+  setLS(k, Date.now());
+  if (Date.now() - last < 1800000) return; // quay lại trong 30 phút: cùng một lượt
+  logOnly('Truy cập hệ thống').catch(e => console.warn(e));
+  try {
+    const inc = FV.increment(1), day = dayKey(Date.now());
+    const b = db.batch();
+    b.set(db.collection('stats').doc('total'), { visits:inc }, { merge:true });
+    b.set(db.collection('stats').doc('d_' + day), { visits:inc, day }, { merge:true });
+    b.set(db.collection('presence').doc(me.uid), { visits:inc }, { merge:true });
+    await b.commit();
+  } catch(e){ console.warn(e); }
+}
+function presTick(){
+  if (document.visibilityState !== 'visible' || !me) return;
+  presBeat(true); setLS('qltt_visit_' + me.uid, Date.now());
+}
+function presStart(){
+  if (presTimer || !me) return;
+  countVisit(); presBeat(true);
+  presTimer = setInterval(presTick, BEAT);
+}
+function presStop(){ clearInterval(presTimer); clearInterval(monTimer); presTimer = null; files = []; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me){ countVisit(); presBeat(true); } });
+
+function monMount(){
+  const el = document.getElementById('mon');
+  if (!el || !isAdmin()) return;
+  el.innerHTML = `
+    <div class="sect-h"><h2>Trực tuyến và truy cập</h2><button class="btn btn-ghost btn-sm" onclick="monLoad()">Làm mới</button></div>
+    <div class="card" style="padding:16px" id="monBox">Đang tải…</div>
+    <div class="sect-h"><h2>Kho lưu trữ Firebase</h2><button class="btn btn-ghost btn-sm" onclick="scanStore()">Quét dung lượng</button></div>
+    <div class="card" style="padding:16px" id="stoBox">Bấm “Quét dung lượng” để xem.</div>`;
+  files = [];
+  monLoad();
+  clearInterval(monTimer);
+  monTimer = setInterval(() => { if (view === 'admin' && document.visibilityState === 'visible') monLoad(); }, BEAT);
+}
+async function monLoad(){
+  try {
+    const [p, t, d] = await Promise.all([
+      db.collection('presence').get(),
+      db.collection('stats').doc('total').get(),
+      db.collection('stats').where('day','>=', dayKey(Date.now() - 6*86400000)).get()
+    ]);
+    const box = document.getElementById('monBox');
+    if (!box) return;
+    const users = p.docs.map(x => { const u = x.data(); return { ...u, t: u.at ? u.at.toMillis() : 0 }; }).sort((a,b) => b.t - a.t);
+    const online = users.filter(u => u.on && Date.now() - u.t < ONLINE_MS);
+    const days = d.docs.map(x => x.data()).sort((a,b) => b.day.localeCompare(a.day));
+    const today = (days.find(x => x.day === dayKey(Date.now())) || {}).visits || 0;
+    const row = (u, on) => `<tr><td>${on ? '🟢' : '⚪'} ${esc(u.name)}</td><td>${esc(u.unit)}</td><td>${esc(u.phone)}</td><td>${u.t ? fmt(u.t) : ''}</td><td>${u.visits || 0}</td></tr>`;
+    box.innerHTML = `<p><b>${online.length}</b> người đang online · Hôm nay <b>${today}</b> lượt · 7 ngày <b>${days.reduce((a,x) => a + x.visits, 0)}</b> lượt · Tổng <b>${(t.data() || {}).visits || 0}</b> lượt</p>
+      <div style="overflow:auto;max-height:340px"><table style="width:100%;text-align:left;font-size:13px;border-spacing:8px 4px">
+      <tr><th>Người dùng</th><th>Đơn vị</th><th>Điện thoại</th><th>Lần cuối</th><th>Lượt</th></tr>
+      ${users.map(u => row(u, online.includes(u))).join('')}</table></div>
+      <p style="font-size:13px">${days.map(x => `${x.day.split('-').reverse().join('/')}: <b>${x.visits}</b>`).join(' · ')}</p>`;
+  } catch(e){
+    const box = document.getElementById('monBox');
+    if (box) box.textContent = 'Không đọc được số liệu (kiểm tra Firestore Rules): ' + e.message;
+  }
+}
+async function listAllFiles(ref){
+  const r = await ref.listAll();
+  const here = await Promise.all(r.items.map(async i => { const m = await i.getMetadata(); return { path:i.fullPath, name:m.name, size:m.size, t:Date.parse(m.timeCreated) }; }));
+  for (const p of r.prefixes) here.push(...await listAllFiles(p));
+  return here;
+}
+async function usedPaths(){
+  const used = new Set(), add = x => (x.attachments || []).forEach(a => used.add(a.path));
+  const qs = await db.collection('questions').get();
+  for (const q of qs.docs){
+    add(q.data());
+    (await q.ref.collection('answers').get()).docs.forEach(a => add(a.data()));
+  }
+  return used;
+}
+async function scanStore(){
+  const box = document.getElementById('stoBox');
+  box.textContent = 'Đang quét…';
+  try {
+    const [all, used] = await Promise.all([listAllFiles(store.ref()), usedPaths()]);
+    files = all.map(f => ({ ...f, used: used.has(f.path) })).sort((a,b) => b.size - a.size);
+    drawStore();
+  } catch(e){ box.textContent = 'Không quét được (kiểm tra Storage Rules): ' + e.message; }
+}
+function drawStore(){
+  const box = document.getElementById('stoBox');
+  if (!box) return;
+  const total = files.reduce((a,f) => a + f.size, 0), pct = total / (QUOTA_GB * 1073741824) * 100;
+  const orphan = files.filter(f => !f.used);
+  box.innerHTML = `<p>Đã dùng <b>${size(total)}</b> / ${QUOTA_GB} GB (${pct.toFixed(2)}%) · <b>${files.length}</b> tệp · Tệp mồ côi: <b>${orphan.length}</b> (${size(orphan.reduce((a,f) => a + f.size, 0))})</p>
+    <progress value="${Math.min(pct,100)}" max="100" style="width:100%"></progress>
+    <div style="overflow:auto;max-height:360px"><table style="width:100%;text-align:left;font-size:13px;border-spacing:8px 4px">
+    <tr><th></th><th>Tệp</th><th>Dung lượng</th><th>Ngày tải</th><th>Tình trạng</th></tr>
+    ${files.map((f,i) => `<tr><td><input type="checkbox" class="fchk" value="${i}" aria-label="Chọn tệp"></td><td style="word-break:break-all"><a href="#" onclick="event.preventDefault();openFile(${i})">${esc(f.name)}</a></td><td>${size(f.size)}</td><td>${fmt(f.t)}</td><td>${f.used ? 'Đang dùng' : '<b>Mồ côi</b>'}</td></tr>`).join('')}
+    </table></div>
+    <button class="btn btn-ghost btn-sm" onclick="pickOrphans()">Chọn tệp mồ côi</button>
+    <button class="btn btn-danger btn-sm" onclick="delFiles()">Xóa tệp đã chọn</button>`;
+}
+async function openFile(i){
+  try { window.open(await store.ref(files[i].path).getDownloadURL(), '_blank'); } catch(e){ toast(e.message, true); }
+}
+function pickOrphans(){ document.querySelectorAll('.fchk').forEach(c => c.checked = !files[c.value].used); }
+async function delFiles(){
+  const sel = [...document.querySelectorAll('.fchk:checked')].map(c => files[c.value]);
+  if (!sel.length) return toast('Chưa chọn tệp nào.', true);
+  const n = sel.filter(f => f.used).length;
+  if (!confirm(`Xóa vĩnh viễn ${sel.length} tệp?` + (n ? ` Có ${n} tệp ĐANG DÙNG, ảnh trong bài sẽ bị mất.` : ''))) return;
+  let ok = 0;
+  for (const f of sel){
+    try { await store.ref(f.path).delete(); ok++; } catch(e){ toast(e.message, true); }
+  }
+  if (ok) logOnly(`Xóa ${ok} tệp trong kho lưu trữ`);
+  toast(`Đã xóa ${ok}/${sel.length} tệp.`);
+  scanStore();
+}
+
+/* ================= SAO LƯU & NHẬT KÝ THÀNH VIÊN ================= */
+let acts = [];
+function download(name, text, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+}
+function bkMount(){
+  const el = document.getElementById('bk');
+  if (!el || !isAdmin()) return;
+  const last = Number(getLS('qltt_backup') || 0);
+  const late = !last || Date.now() - last > 7*86400000;
+  el.innerHTML = `
+    <div class="sect-h"><h2>Sao lưu dữ liệu</h2></div>
+    <div class="card" style="padding:16px">
+      <p>Lần sao lưu gần nhất trên máy này: <b>${last ? fmt(last) : 'chưa có'}</b>${late ? ' · <b style="color:#C0392B">Nên sao lưu ngay</b>' : ''}</p>
+      <button class="btn btn-primary btn-sm" id="bkBtn" onclick="backup()">Tải bản sao lưu (.json)</button>
+    </div>
+    <div class="sect-h"><h2>Nhật ký thành viên</h2></div>
+    <div class="card" style="padding:16px">
+      <select class="fin" id="actUser" onchange="drawActs()" aria-label="Thành viên"><option value="">Tất cả thành viên</option></select>
+      <p>Từ ngày <input type="date" class="fin" id="actFrom" value="${dayKey(Date.now() - 6*86400000)}" onchange="loadActs()">
+      đến ngày <input type="date" class="fin" id="actTo" value="${dayKey(Date.now())}" onchange="loadActs()"></p>
+      <button class="btn btn-ghost btn-sm" onclick="loadActs()">Làm mới</button>
+      <button class="btn btn-ghost btn-sm" onclick="actCsv()">Xuất Excel (CSV)</button>
+      <div id="actBox" style="overflow:auto;max-height:400px">Đang tải…</div>
+    </div>`;
+  loadActs();
+}
+async function loadActs(){
+  const box = document.getElementById('actBox');
+  if (!box) return;
+  const from = new Date(document.getElementById('actFrom').value + 'T00:00:00').getTime() || 0;
+  const to = new Date(document.getElementById('actTo').value + 'T23:59:59.999').getTime() || Date.now();
+  try {
+    const [l, u] = await Promise.all([
+      db.collection('log').where('at','>=',from).where('at','<=',to).orderBy('at','desc').limit(2000).get(),
+      db.collection('users').get()
+    ]);
+    acts = l.docs.map(d => d.data());
+    const sel = document.getElementById('actUser');
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">Tất cả thành viên</option>' + u.docs.map(d => ({ id:d.id, ...d.data() }))
+      .sort((a,b) => String(a.name).localeCompare(String(b.name), 'vi'))
+      .map(x => `<option value="${x.id}">${esc(x.name)} - ${esc(x.unit)}</option>`).join('');
+    sel.value = cur;
+    drawActs();
+  } catch(e){ box.textContent = 'Không đọc được nhật ký (kiểm tra Firestore Rules): ' + e.message; }
+}
+function pickedActs(){
+  const uid = document.getElementById('actUser').value;
+  return acts.filter(a => !uid || a.uid === uid);
+}
+function drawActs(){
+  const list = pickedActs();
+  document.getElementById('actBox').innerHTML = `<p><b>${list.length}</b> hoạt động${acts.length === 2000 ? ' (đã đạt giới hạn 2000, hãy thu hẹp ngày)' : ''}</p>
+    <table style="width:100%;text-align:left;font-size:13px;border-spacing:8px 4px"><tr><th>Thời gian</th><th>Thành viên</th><th>Hoạt động</th></tr>
+    ${list.map(a => `<tr><td>${fmt(a.at)}</td><td>${esc(a.by)}</td><td>${esc(a.text)}</td></tr>`).join('')}</table>`;
+}
+function actCsv(){
+  const cell = c => { let v = String(c ?? ''); if (/^[=+\-@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g,'""')}"`; };
+  const rows = [['Thời gian','Thành viên','Hoạt động'], ...pickedActs().map(a => [new Date(a.at).toLocaleString('vi-VN'), a.by, a.text])];
+  download('nhat-ky-' + dayKey(Date.now()) + '.csv', '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+async function backup(){
+  const btn = document.getElementById('bkBtn');
+  btn.disabled = true; btn.textContent = 'Đang sao lưu…';
+  const docs = s => s.docs.map(d => ({ id:d.id, ...d.data() }));
+  try {
+    const out = { createdAt:new Date().toISOString(), project:FIREBASE_CONFIG.projectId };
+    for (const c of ['users','events','log','presence','stats']) out[c] = docs(await db.collection(c).get());
+    const qs = await db.collection('questions').get();
+    out.questions = [];
+    for (const q of qs.docs){
+      const [a, r] = await Promise.all([q.ref.collection('answers').get(), q.ref.collection('reports').get()]);
+      out.questions.push({ id:q.id, ...q.data(), answers:docs(a), reports:docs(r) });
+    }
+    download('sao-luu-qltt-' + dayKey(Date.now()) + '.json', JSON.stringify(out, null, 2), 'application/json');
+    setLS('qltt_backup', Date.now());
+    await logOnly('Sao lưu dữ liệu');
+    toast(`Đã sao lưu ${out.questions.length} câu hỏi, ${out.users.length} thành viên.`);
+    bkMount();
+  } catch(e){
+    toast('Sao lưu lỗi: ' + e.message, true);
+    btn.disabled = false; btn.textContent = 'Tải bản sao lưu (.json)';
+  }
 }
 
 /* ================= KHỞI ĐỘNG ================= */
