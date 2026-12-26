@@ -681,7 +681,7 @@ function renderMain(){
   if (!me || view === 'auth'){ app.innerHTML = authView(); return; }
   const views = { list:listView, ask:askView, detail:detailView, admin:adminView };
   app.innerHTML = views[view]();
-  if (view === 'list') drawList();
+  if (view === 'list'){ drawList(); drawOnline(); drawTop(); }
   if (view === 'detail'){ drawDetail(); drawAnswers(); drawRelated(); }
   if (view === 'admin'){ drawAdmin(); monMount(); bkMount(); }
   if (view === 'ask') updateProgress();
@@ -855,6 +855,7 @@ function listView(){
       <div id="more"></div>
     </div>
     <aside class="side">
+      <div class="card" style="padding:14px 16px;font-size:14px"><p id="onlineNow" aria-live="polite"></p><div id="topBox"></div></div>
       <div class="panel"><h4>${ico('grid',16)} Lĩnh vực</h4><div id="cats"></div></div>
       <div class="panel"><h4>${ico('clock',16)} Trạng thái</h4><div id="stlist"></div></div>
       <div class="panel"><h4>${ico('tag',16)} Thẻ phổ biến</h4><div class="tagcloud" id="tagcloud"></div></div>
@@ -1408,6 +1409,7 @@ const size = b => b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : b >= 10485
 
 async function presBeat(on){
   if (!me || !profile) return;
+  db.collection('online').doc(me.uid).set({ on, at:FV.serverTimestamp() }).catch(e => console.warn(e));
   try {
     await db.collection('presence').doc(me.uid).set({ name:profile.name||'', unit:profile.unit||'', phone:profile.phone||'', on, at:FV.serverTimestamp() }, { merge:true });
   } catch(e){ console.warn(e); }
@@ -1427,8 +1429,34 @@ async function countVisit(){
   } catch(e){ console.warn(e); }
 }
 function presTick(){
+  drawOnline();
   if (document.visibilityState !== 'visible' || !me) return;
   presBeat(true); setLS('qltt_visit_' + me.uid, Date.now());
+}
+let onlineList = [];
+function drawOnline(){
+  const el = document.getElementById('onlineNow');
+  if (!el) return;
+  const n = onlineList.filter(x => Date.now() - (x.at ? x.at.toMillis() : Date.now()) < ONLINE_MS).length;
+  el.textContent = n ? `🟢 ${n} người đang online` : '';
+}
+let topCache = null;
+async function drawTop(){
+  if (!topCache || Date.now() - topCache.t > 300000){
+    try {
+      const q = await db.collection('events').where('at','>=', Date.now() - 30*86400000).orderBy('at','desc').limit(1000).get();
+      topCache = { t:Date.now(), list:q.docs.map(d => d.data()) };
+    } catch(e){ console.warn(e); return; }
+  }
+  const el = document.getElementById('topBox');
+  if (!el) return;
+  const top = type => {
+    const m = {};
+    topCache.list.filter(x => x.type === type).forEach(x => (m[x.authorUid] = m[x.authorUid] || { name:x.by, n:0 }).n++);
+    return Object.values(m).sort((a,b) => b.n - a.n).slice(0,3).map(x => esc(x.name)).join(', ');
+  };
+  const q = top('question'), a = top('answer');
+  el.innerHTML = (q ? `<p>❓ Tích cực hỏi: <b>${q}</b></p>` : '') + (a ? `<p>💡 Tích cực trả lời: <b>${a}</b></p>` : '');
 }
 function presStart(){
   if (presTimer || !me) return;
@@ -1660,6 +1688,8 @@ function chatStart(){
   cSubs = [
     roomRef('chung').onSnapshot(d => { if (d.exists) cRooms.chung = d.data(); chatNotify(); }, fail),
     db.collection('chats').where('members','array-contains',me.uid).onSnapshot(q => { q.docs.forEach(d => cRooms[d.id] = d.data()); chatNotify(); }, fail)
+    , db.collection('online').where('on','==',true).onSnapshot(q => { onlineList = q.docs.map(d => d.data()); drawOnline(); }, fail)
+    , db.collection('settings').doc('meet').onSnapshot(d => { const u = d.exists ? d.data().url : ''; meetUrl = MEET_RE.test(u) ? u : ''; }, fail)
     , db.collection('calls').where('to','==',me.uid).onSnapshot(q => q.docs.forEach(onIncoming), fail)
   ];
 }
@@ -1719,7 +1749,7 @@ function drawMsgs(toEnd){
     const mine = m.uid === me.uid, rc = Object.values(m.r || {});
     const tools = cSel === m.id && !m.deleted ? `<div>${REACTS.map(e => `<button onclick="react(${i},'${e}')">${e}</button>`).join('')}<button onclick="replyTo(${i})">Trả lời</button>${mine || (isAdmin() && cRoom === 'chung') ? `<button onclick="recall(${i})">Thu hồi</button>` : ''}</div>` : '';
     return `<div class="cm${mine ? ' me' : ''}"><small>${mine ? '' : esc(m.by) + ' · '}${fmt(m.at)}</small>
-      <div class="cb" onclick="pickMsg(${i})">${m.reply ? `<div class="cq">${esc(m.reply)}</div>` : ''}${m.deleted ? '<i>Tin nhắn đã thu hồi</i>' : esc(m.text).replace(/https:\/\/meet\.jit\.si\/[\w-]+/g, u => `<a href="${u}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Vào phòng họp</a>`)}${m.img ? `<img src="${esc(m.img)}" alt="Ảnh gửi trong chat">` : ''}</div>
+      <div class="cb" onclick="pickMsg(${i})">${m.reply ? `<div class="cq">${esc(m.reply)}</div>` : ''}${m.deleted ? '<i>Tin nhắn đã thu hồi</i>' : esc(m.text).replace(/https:\/\/meet\.(?:jit\.si|google\.com)\/[\w-]+/g, u => `<a href="${u}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Vào phòng họp</a>`)}${m.img ? `<img src="${esc(m.img)}" alt="Ảnh gửi trong chat">` : ''}</div>
       ${rc.length ? `<small>${esc([...new Set(rc)].join(''))} ${rc.length}</small>` : ''}${tools}</div>`;
   }).join('') || '<p>Chưa có tin nhắn.</p>';
   if (toEnd){
@@ -1780,10 +1810,23 @@ async function recall(i){
 const ICE = [{ urls:'stun:stun.l.google.com:19302' }, { urls:'stun:stun1.l.google.com:19302' }];
 let call = null;
 
+let meetUrl = '';
+const MEET_RE = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 async function meet(){
-  const url = 'https://meet.jit.si/qltt-' + crypto.getRandomValues(new Uint32Array(3)).join('-');
+  let url = meetUrl;
+  if (isAdmin()){
+    const v = prompt('Đường dẫn phòng Google Meet (tạo tại meet.google.com rồi dán vào đây):', url);
+    if (v === null) return;
+    url = v.trim().split('?')[0];
+    if (url && !url.startsWith('https://')) url = 'https://' + url;
+    if (!MEET_RE.test(url)) return toast('Đường dẫn Google Meet chưa đúng.', true);
+  }
+  if (!url) return toast('Admin chưa cài phòng họp.', true);
   window.open(url, '_blank', 'noopener');
-  try { await postMsg('📅 Mời họp: ' + url); } catch(e){ toast(e.message, true); }
+  try {
+    if (isAdmin() && url !== meetUrl) await db.collection('settings').doc('meet').set({ url });
+    await postMsg('📅 Mời họp: ' + url);
+  } catch(e){ toast(e.message, true); }
 }
 function callUI(title, incoming){
   let el = $c('callBox');
