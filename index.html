@@ -366,6 +366,7 @@ body.dark .atts a{background:#1E2C44}
 #cEmo{display:flex;flex-wrap:wrap;max-height:150px;overflow:auto;font-size:22px}
 .cin{display:flex;align-items:flex-end;padding:6px;border-top:1px solid var(--border)}
 #cText{flex:1;min-width:0;resize:none;border:1px solid var(--border);border-radius:12px;padding:8px;background:var(--bg);color:var(--text);font:inherit}
+.toast{z-index:2100}
 </style>
 </head>
 <body>
@@ -1690,7 +1691,7 @@ function chatStart(){
     db.collection('chats').where('members','array-contains',me.uid).onSnapshot(q => { q.docs.forEach(d => cRooms[d.id] = d.data()); chatNotify(); }, fail)
     , db.collection('online').where('on','==',true).onSnapshot(q => { onlineList = q.docs.map(d => d.data()); drawOnline(); }, fail)
     , db.collection('settings').doc('meet').onSnapshot(d => { const u = d.exists ? d.data().url : ''; meetUrl = MEET_RE.test(u) ? u : ''; }, fail)
-    , db.collection('calls').where('to','==',me.uid).onSnapshot(q => q.docs.forEach(onIncoming), fail)
+    , db.collection('calls').where('to','==',me.uid).onSnapshot(q => q.docs.forEach(onIncoming), e => toast('Không nhận được cuộc gọi (kiểm tra Rules): ' + e.message, true))
   ];
 }
 function chatStop(){
@@ -1840,6 +1841,9 @@ function callUI(title, incoming){
   $c('callBtns').innerHTML = incoming ? b('✅ Nghe','answerCall()') + b('❌ Từ chối',"endCall('rejected')")
     : b('🎙 Mic','toggleTrack("audio",this)') + (call.video ? b('📷 Camera','toggleTrack("video",this)') : '') + b('📕 Kết thúc','endCall()');
 }
+['pointerdown','keydown'].forEach(ev => document.addEventListener(ev, () => {
+  try { (ring.ctx || (ring.ctx = new AudioContext())).resume(); } catch(e){}
+}));
 function ring(){
   const beep = () => {
     navigator.vibrate && navigator.vibrate(400);
@@ -1903,7 +1907,7 @@ async function startCall(video){
 }
 function onIncoming(d){
   const x = d.data();
-  if (x.state !== 'ringing' || Math.abs(Date.now() - x.at) > 60000 || (call && call.ref.id === d.id)) return;
+  if (x.state !== 'ringing' || Math.abs(Date.now() - x.at) > 180000 || (call && call.ref.id === d.id)) return;
   if (call){ d.ref.update({ state:'busy' }).catch(() => {}); return; }
   const c = call = { video:x.video, name:x.fromName, ref:d.ref, offer:x.offer };
   callUI(x.fromName + (x.video ? ' đang gọi video…' : ' đang gọi thoại…'), true);
