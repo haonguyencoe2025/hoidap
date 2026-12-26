@@ -350,6 +350,23 @@ body.dark .notif li.new a{background:#1C2F4D}
 body.dark .notif li a:hover{background:#1A2A44}
 body.dark .atts a{background:#1E2C44}
 </style>
+<style>
+#chatFab{position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:900;width:54px;height:54px;border-radius:50%;border:0;background:var(--primary);color:#fff;font-size:24px}
+#chatBadge{position:absolute;top:-2px;right:-2px;background:var(--red);color:#fff;border-radius:10px;font-size:12px;padding:1px 6px}
+#chatPane{position:fixed;inset:0 0 0 auto;width:min(420px,100%);z-index:950;background:var(--card);color:var(--text);display:flex;flex-direction:column;box-shadow:0 0 24px #0004;padding-bottom:env(safe-area-inset-bottom,0px)}
+#chatPane[hidden],#chatFab[hidden],#chatBadge[hidden],#cEmo[hidden]{display:none}
+.chd{display:flex;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--border)}.chd b{flex:1}
+.cbody{flex:1;overflow:auto;padding:10px}
+#chatPane button{cursor:pointer;background:none;border:0;color:inherit;font:inherit;padding:4px 6px}
+#chatPane .croom{display:block;width:100%;text-align:left;padding:12px 6px;border-bottom:1px solid var(--border)}
+.cm{margin:8px 0;max-width:85%}.cm.me{margin-left:auto;text-align:right}
+.cb{display:inline-block;text-align:left;background:var(--bg);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}.cm.me .cb{background:var(--primary-50)}
+.cb img{max-width:100%;border-radius:8px;display:block}.cm small{display:block;color:var(--muted);font-size:11px}
+.cq{border-left:3px solid var(--primary);padding-left:6px;font-size:12px;color:var(--muted)}
+#cEmo{display:flex;flex-wrap:wrap;max-height:150px;overflow:auto;font-size:22px}
+.cin{display:flex;align-items:flex-end;padding:6px;border-top:1px solid var(--border)}
+#cText{flex:1;min-width:0;resize:none;border:1px solid var(--border);border-radius:12px;padding:8px;background:var(--bg);color:var(--text);font:inherit}
+</style>
 </head>
 <body>
 
@@ -521,6 +538,7 @@ const hdr = document.getElementById('hdr');
 /* ================= LẮNG NGHE DỮ LIỆU ================= */
 function startListeners(){
   presStart();
+  chatStart();
   if (!unsub.q) unsub.q = db.collection('questions').orderBy('at','desc').onSnapshot(s => {
     questions = s.docs.map(d => ({ id:d.id, ...d.data() }));
     refresh();
@@ -547,6 +565,7 @@ function startListeners(){
 }
 function stopAll(){
   presStop();
+  chatStop();
   Object.keys(unsub).forEach(k => { if (unsub[k]){ unsub[k](); unsub[k] = null; } });
   if (unsub.a){ unsub.a(); unsub.a = null; }
   questions = []; answers = []; events = []; logs = [];
@@ -590,7 +609,7 @@ auth.onAuthStateChanged(async u => {
 function getLS(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function setLS(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
 function setMode(m){ mode = m; }
-async function logout(){ try { await logOnly('Đăng xuất'); } catch(e){} await presBeat(false); auth.signOut(); }
+async function logout(){ await endCall(); try { await logOnly('Đăng xuất'); } catch(e){} await presBeat(false); auth.signOut(); }
 
 async function submitAuth(e){
   e.preventDefault();
@@ -1476,7 +1495,7 @@ async function scanStore(){
   box.textContent = 'Đang quét…';
   try {
     const [all, used] = await Promise.all([listAllFiles(store.ref()), usedPaths()]);
-    files = all.map(f => ({ ...f, used: used.has(f.path) })).sort((a,b) => b.size - a.size);
+    files = all.map(f => ({ ...f, used: used.has(f.path) || f.path.startsWith('chat/') })).sort((a,b) => b.size - a.size);
     drawStore();
   } catch(e){ box.textContent = 'Không quét được (kiểm tra Storage Rules): ' + e.message; }
 }
@@ -1513,7 +1532,22 @@ async function delFiles(){
 }
 
 /* ================= SAO LƯU & NHẬT KÝ THÀNH VIÊN ================= */
-let acts = [];
+let acts = [], members = [];
+function drawMembers(){
+  const box = document.getElementById('memBox');
+  if (!box) return;
+  const k = document.getElementById('memFind').value.trim().toLowerCase();
+  const list = members.map((m,i) => ({ ...m, stt:i + 1 }))
+    .filter(m => `${m.name} ${m.unit} ${m.phone}`.toLowerCase().includes(k));
+  document.getElementById('memTotal').textContent = members.length;
+  box.innerHTML = `<table style="width:100%;text-align:left;font-size:13px;border-spacing:8px 4px"><tr><th>STT</th><th>Họ tên</th><th>Đơn vị</th><th>Điện thoại</th><th>Ngày đăng ký</th></tr>
+    ${list.map(m => `<tr><td>${m.stt}</td><td>${esc(m.name)}</td><td>${esc(m.unit)}</td><td>${esc(m.phone)}</td><td>${m.created ? new Date(m.created).toLocaleDateString('vi-VN') : ''}</td></tr>`).join('')}</table>`;
+}
+function memCsv(){
+  const cell = c => { let v = String(c ?? ''); if (/^[=+\-@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g,'""')}"`; };
+  const rows = members.map((m,i) => [i + 1, m.name, m.unit, m.phone ? '\t' + m.phone : '', m.created ? new Date(m.created).toLocaleDateString('vi-VN') : '']);
+  download('thanh-vien-' + dayKey(Date.now()) + '.csv', '\uFEFF' + [['STT','Họ tên','Đơn vị','Điện thoại','Ngày đăng ký'], ...rows].map(r => r.map(cell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+}
 function download(name, text, type){
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -1525,6 +1559,12 @@ function bkMount(){
   const last = Number(getLS('qltt_backup') || 0);
   const late = !last || Date.now() - last > 7*86400000;
   el.innerHTML = `
+    <div class="sect-h"><h2>Thành viên đã đăng ký</h2><button class="btn btn-ghost btn-sm" onclick="memCsv()">Xuất Excel (CSV)</button></div>
+    <div class="card" style="padding:16px">
+      <p>Tổng số: <b id="memTotal">…</b> thành viên</p>
+      <input class="fin" id="memFind" placeholder="Tìm tên, đơn vị, số điện thoại" oninput="drawMembers()">
+      <div id="memBox" style="overflow:auto;max-height:400px">Đang tải…</div>
+    </div>
     <div class="sect-h"><h2>Sao lưu dữ liệu</h2></div>
     <div class="card" style="padding:16px">
       <p>Lần sao lưu gần nhất trên máy này: <b>${last ? fmt(last) : 'chưa có'}</b>${late ? ' · <b style="color:#C0392B">Nên sao lưu ngay</b>' : ''}</p>
@@ -1552,6 +1592,8 @@ async function loadActs(){
       db.collection('users').get()
     ]);
     acts = l.docs.map(d => d.data());
+    members = u.docs.map(d => d.data()).sort((a,b) => (a.created || 0) - (b.created || 0));
+    drawMembers();
     const sel = document.getElementById('actUser');
     if (!sel) return;
     const cur = sel.value;
@@ -1583,6 +1625,7 @@ async function backup(){
   const docs = s => s.docs.map(d => ({ id:d.id, ...d.data() }));
   try {
     const out = { createdAt:new Date().toISOString(), project:FIREBASE_CONFIG.projectId };
+    out.chatChung = docs(await db.collection('chats').doc('chung').collection('msgs').get());
     for (const c of ['users','events','log','presence','stats']) out[c] = docs(await db.collection(c).get());
     const qs = await db.collection('questions').get();
     out.questions = [];
@@ -1599,6 +1642,260 @@ async function backup(){
     toast('Sao lưu lỗi: ' + e.message, true);
     btn.disabled = false; btn.textContent = 'Tải bản sao lưu (.json)';
   }
+}
+
+/* ================= CHAT ================= */
+const EMOJI = [...'😀😁😂🤣😊😍😘😎🤔😅😢😭😡😱🥳😴🤝👍👎👏🙏💪👌✌❤💔🔥🎉🎂🌹⭐✅❌⚠📌📎📷📞🕐🚗🍻☕💯'];
+const REACTS = ['👍','❤','😂','😮','😢','🙏'];
+let cRoom = null, cMsgs = [], cMembers = [], cRooms = {}, cUnsub = null, cSubs = [], cReply = null, cSel = null;
+const $c = id => document.getElementById(id);
+const roomRef = id => db.collection('chats').doc(id);
+const roomId = uid => [me.uid, uid].sort().join('_');
+const chatUnread = id => { const r = cRooms[id]; return !!r && r.lastBy !== me.uid && r.at > Number(getLS('qltt_read_' + me.uid + id) || 0); };
+
+function chatStart(){
+  if ($c('chatFab') || !me) return;
+  document.body.insertAdjacentHTML('beforeend', `<button id="chatFab" onclick="chatOpen()" aria-label="Trò chuyện">💬<span id="chatBadge" hidden></span></button><div id="chatPane" hidden></div>`);
+  const fail = e => console.warn('chat', e);
+  cSubs = [
+    roomRef('chung').onSnapshot(d => { if (d.exists) cRooms.chung = d.data(); chatNotify(); }, fail),
+    db.collection('chats').where('members','array-contains',me.uid).onSnapshot(q => { q.docs.forEach(d => cRooms[d.id] = d.data()); chatNotify(); }, fail)
+    , db.collection('calls').where('to','==',me.uid).onSnapshot(q => q.docs.forEach(onIncoming), fail)
+  ];
+}
+function chatStop(){
+  closeCall();
+  cSubs.forEach(f => f()); cSubs = []; if (cUnsub) cUnsub();
+  cUnsub = null; cRoom = null; cMsgs = []; cRooms = {};
+  ['chatFab','chatPane'].forEach(i => $c(i) && $c(i).remove());
+}
+function chatNotify(){
+  const n = Object.keys(cRooms).filter(id => id !== cRoom && chatUnread(id)).length;
+  const b = $c('chatBadge');
+  if (b){ b.hidden = !n; b.textContent = n; }
+  if (!cRoom && $c('chatPane') && !$c('chatPane').hidden) drawRooms();
+}
+async function chatOpen(){
+  $c('chatPane').hidden = false; chatBack();
+  try {
+    cMembers = (await db.collection('users').get()).docs.map(d => ({ id:d.id, ...d.data() })).filter(u => u.id !== me.uid);
+    if (!cRoom) drawRooms();
+  } catch(e){ toast(e.message, true); }
+}
+function chatClose(){ chatBack(); $c('chatPane').hidden = true; }
+function chatBack(){
+  if (cUnsub) cUnsub();
+  cUnsub = null; cRoom = null; cReply = null; cSel = null;
+  $c('chatPane').innerHTML = `<div class="chd"><b>Trò chuyện</b><button onclick="chatClose()" aria-label="Đóng">✕</button></div>
+    <div class="cbody"><input class="fin" id="cFind" placeholder="Tìm thành viên" oninput="drawRooms()"><div id="cList"></div></div>`;
+  drawRooms(); chatNotify();
+}
+function drawRooms(){
+  const list = $c('cList'); if (!list) return;
+  const k = $c('cFind').value.toLowerCase();
+  const rows = cMembers.map(u => ({ id:roomId(u.id), title:u.name, sub:u.unit }))
+    .filter(r => (r.title + ' ' + r.sub).toLowerCase().includes(k))
+    .sort((a,b) => ((cRooms[b.id]||{}).at||0) - ((cRooms[a.id]||{}).at||0));
+  rows.unshift({ id:'chung', title:'👥 Phòng chung', sub:'Tất cả thành viên' });
+  list.innerHTML = rows.map(r => `<button class="croom" onclick="openRoom('${r.id}')">${chatUnread(r.id) ? '🔴 ' : ''}<b>${esc(r.title)}</b><br><small>${esc((cRooms[r.id]||{}).last || r.sub)}</small></button>`).join('');
+}
+function openRoom(id){
+  cRoom = id; cMsgs = [];
+  const u = cMembers.find(x => roomId(x.id) === id);
+  $c('chatPane').innerHTML = `<div class="chd"><button onclick="chatBack()" aria-label="Quay lại">←</button><b>${id === 'chung' ? 'Phòng chung' : esc(u && u.name)}</b>${id === 'chung' ? '' : `<button onclick="startCall(false)" aria-label="Gọi thoại">📞</button><button onclick="startCall(true)" aria-label="Gọi video">📹</button>`}<button onclick="meet()" aria-label="Họp nhóm">👥</button><button onclick="chatClose()" aria-label="Đóng">✕</button></div>
+    <div class="cbody" id="cMsgs">Đang tải…</div><div id="cRep" class="cq"></div>
+    <div id="cEmo" hidden>${EMOJI.map(e => `<button onclick="addEmo('${e}')">${e}</button>`).join('')}</div>
+    <div class="cin"><button onclick="$c('cEmo').hidden=!$c('cEmo').hidden" aria-label="Biểu tượng cảm xúc">😊</button>
+    <button onclick="$c('cFile').click()" aria-label="Gửi ảnh">📷</button><input type="file" id="cFile" accept="image/*" hidden onchange="sendImg(this)">
+    <textarea id="cText" rows="1" maxlength="2000" placeholder="Nhập tin nhắn" onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendMsg()}"></textarea>
+    <button onclick="sendMsg()" aria-label="Gửi">➤</button></div>`;
+  cUnsub = roomRef(id).collection('msgs').orderBy('at','desc').limit(100).onSnapshot(q => {
+    cMsgs = q.docs.map(d => ({ id:d.id, ...d.data() })).reverse(); drawMsgs(true);
+  }, e => { $c('cMsgs').textContent = 'Không đọc được tin nhắn (kiểm tra Rules): ' + e.message; });
+}
+function drawMsgs(toEnd){
+  const box = $c('cMsgs'); if (!box) return;
+  box.innerHTML = cMsgs.map((m,i) => {
+    const mine = m.uid === me.uid, rc = Object.values(m.r || {});
+    const tools = cSel === m.id && !m.deleted ? `<div>${REACTS.map(e => `<button onclick="react(${i},'${e}')">${e}</button>`).join('')}<button onclick="replyTo(${i})">Trả lời</button>${mine || (isAdmin() && cRoom === 'chung') ? `<button onclick="recall(${i})">Thu hồi</button>` : ''}</div>` : '';
+    return `<div class="cm${mine ? ' me' : ''}"><small>${mine ? '' : esc(m.by) + ' · '}${fmt(m.at)}</small>
+      <div class="cb" onclick="pickMsg(${i})">${m.reply ? `<div class="cq">${esc(m.reply)}</div>` : ''}${m.deleted ? '<i>Tin nhắn đã thu hồi</i>' : esc(m.text).replace(/https:\/\/meet\.jit\.si\/[\w-]+/g, u => `<a href="${u}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Vào phòng họp</a>`)}${m.img ? `<img src="${esc(m.img)}" alt="Ảnh gửi trong chat">` : ''}</div>
+      ${rc.length ? `<small>${esc([...new Set(rc)].join(''))} ${rc.length}</small>` : ''}${tools}</div>`;
+  }).join('') || '<p>Chưa có tin nhắn.</p>';
+  if (toEnd){
+    box.scrollTop = box.scrollHeight;
+    setLS('qltt_read_' + me.uid + cRoom, Date.now()); chatNotify();
+  }
+}
+function pickMsg(i){ cSel = cSel === cMsgs[i].id ? null : cMsgs[i].id; drawMsgs(false); }
+function addEmo(e){ const t = $c('cText'); t.setRangeText(e, t.selectionStart, t.selectionEnd, 'end'); t.focus(); }
+function replyTo(i){
+  const m = cMsgs[i];
+  cReply = (m.by + ': ' + (m.text || '[Ảnh]')).slice(0,100);
+  $c('cRep').innerHTML = `Trả lời ${esc(cReply)} <button onclick="cReply=null;$c('cRep').innerHTML=''">✕</button>`;
+  $c('cText').focus();
+}
+async function postMsg(text, img){
+  const id = cRoom, at = Date.now();
+  const m = { uid:me.uid, by:profile.name, text, at };
+  if (img) m.img = img;
+  if (cReply) m.reply = cReply;
+  cReply = null; $c('cRep').innerHTML = ''; $c('cEmo').hidden = true;
+  const info = { last:(profile.name + ': ' + (text || '[Ảnh]')).slice(0,60), lastBy:me.uid, at };
+  if (id !== 'chung') info.members = id.split('_');
+  await roomRef(id).set(info, { merge:true });
+  await roomRef(id).collection('msgs').add(m);
+}
+async function sendMsg(){
+  const t = $c('cText'), text = t.value.trim();
+  if (!text) return;
+  t.value = '';
+  try { await postMsg(text); } catch(e){ t.value = text; toast('Chưa gửi được: ' + e.message, true); }
+}
+async function sendImg(input){
+  const f = input.files[0]; input.value = '';
+  if (!f) return;
+  if (f.size > 5*1048576) return toast('Ảnh tối đa 5 MB.', true);
+  const id = cRoom;
+  try {
+    const [a] = await uploadFiles([f], 'chat/' + me.uid);
+    if (cRoom === id) await postMsg('', a.url);
+  } catch(e){ toast('Chưa gửi được ảnh: ' + e.message, true); }
+}
+async function react(i, e){
+  const m = cMsgs[i];
+  cSel = null;
+  try { await roomRef(cRoom).collection('msgs').doc(m.id).update({ ['r.' + me.uid]: (m.r || {})[me.uid] === e ? FV.delete() : e }); }
+  catch(err){ toast(err.message, true); }
+}
+async function recall(i){
+  if (!confirm('Thu hồi tin nhắn này?')) return;
+  cSel = null;
+  try { await roomRef(cRoom).collection('msgs').doc(cMsgs[i].id).update({ text:'', img:'', deleted:true }); }
+  catch(e){ toast(e.message, true); }
+}
+
+/* ================= GỌI THOẠI / VIDEO / HỌP ================= */
+// Nếu có máy chủ TURN, thêm vào đây: { urls:'turn:...', username:'...', credential:'...' }
+const ICE = [{ urls:'stun:stun.l.google.com:19302' }, { urls:'stun:stun1.l.google.com:19302' }];
+let call = null;
+
+async function meet(){
+  const url = 'https://meet.jit.si/qltt-' + crypto.getRandomValues(new Uint32Array(3)).join('-');
+  window.open(url, '_blank', 'noopener');
+  try { await postMsg('📅 Mời họp: ' + url); } catch(e){ toast(e.message, true); }
+}
+function callUI(title, incoming){
+  let el = $c('callBox');
+  if (!el){
+    document.body.insertAdjacentHTML('beforeend', `<div id="callBox" style="position:fixed;inset:0;z-index:1000;background:#0B1526;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px">
+      <b id="callTitle"></b><video id="vRemote" autoplay playsinline style="width:100%;max-height:60%"></video>
+      <video id="vLocal" autoplay playsinline muted style="width:110px;max-height:150px"></video><div id="callBtns"></div></div>`);
+  }
+  $c('callTitle').textContent = title;
+  const b = (label, fn) => `<button class="btn btn-ghost btn-sm" style="margin:4px;background:#fff;color:#0B1526" onclick="${fn}">${label}</button>`;
+  $c('callBtns').innerHTML = incoming ? b('✅ Nghe','answerCall()') + b('❌ Từ chối',"endCall('rejected')")
+    : b('🎙 Mic','toggleTrack("audio",this)') + (call.video ? b('📷 Camera','toggleTrack("video",this)') : '') + b('📕 Kết thúc','endCall()');
+}
+function ring(){
+  const beep = () => {
+    navigator.vibrate && navigator.vibrate(400);
+    try {
+      const a = ring.ctx || (ring.ctx = new AudioContext()), o = a.createOscillator();
+      o.connect(a.destination); o.frequency.value = 700; o.start(); o.stop(a.currentTime + .5);
+    } catch(e){}
+  };
+  beep(); return setInterval(beep, 1500);
+}
+function quiet(){ if (call){ clearInterval(call.ring); clearTimeout(call.timer); } }
+async function setupPeer(c){
+  c.stream = await navigator.mediaDevices.getUserMedia({ audio:true, video:c.video });
+  if (call !== c){ c.stream.getTracks().forEach(t => t.stop()); throw new Error('Cuộc gọi đã kết thúc'); }
+  $c('vLocal').srcObject = c.stream;
+  c.pc = new RTCPeerConnection({ iceServers:ICE });
+  c.stream.getTracks().forEach(t => c.pc.addTrack(t, c.stream));
+  c.pc.ontrack = e => { $c('vRemote').srcObject = e.streams[0]; };
+  c.pc.onconnectionstatechange = () => {
+    if (call !== c) return;
+    if (c.pc.connectionState === 'connected') $c('callTitle').textContent = 'Đang trò chuyện với ' + c.name;
+    if (c.pc.connectionState === 'failed'){ toast('Mạng không kết nối trực tiếp được. Hãy đổi mạng hoặc dùng họp nhóm.', true); endCall(); }
+  };
+}
+// Chờ gom địa chỉ mạng rồi gửi một lần (tối đa 3 giây)
+const iceReady = pc => new Promise(res => {
+  if (pc.iceGatheringState === 'complete') return res();
+  pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && res());
+  setTimeout(res, 3000);
+});
+function watchCall(c){
+  c.unsub = c.ref.onSnapshot(async d => {
+    const x = d.data();
+    if (!x || call !== c) return;
+    if (['ended','rejected','busy'].includes(x.state)){
+      toast({ ended:'Cuộc gọi đã kết thúc.', rejected:'Người nhận từ chối.', busy:'Người nhận đang bận.' }[x.state]);
+      closeCall();
+    } else if (x.state === 'accepted'){
+      quiet();
+      if (c.caller && x.answer && c.pc && !c.pc.currentRemoteDescription) await c.pc.setRemoteDescription({ type:'answer', sdp:x.answer });
+      if (!c.caller && !c.mine) closeCall(); // đã nghe ở thiết bị khác
+    }
+  });
+}
+async function startCall(video){
+  const u = cMembers.find(x => roomId(x.id) === cRoom);
+  if (!u || call) return;
+  const c = call = { caller:true, video, name:u.name, ref:db.collection('calls').doc() };
+  callUI('Đang gọi ' + u.name + '…');
+  try {
+    await setupPeer(c);
+    await c.pc.setLocalDescription(await c.pc.createOffer());
+    await iceReady(c.pc);
+    if (call !== c) return;
+    await c.ref.set({ from:me.uid, to:u.id, fromName:profile.name, video, offer:c.pc.localDescription.sdp, state:'ringing', at:Date.now() });
+    if (call !== c) return c.ref.update({ state:'ended' });
+    watchCall(c);
+    c.timer = setTimeout(() => { toast('Không có người trả lời.'); endCall(); }, 45000);
+    logOnly((video ? 'Gọi video: ' : 'Gọi thoại: ') + u.name).catch(() => {});
+  } catch(e){ toast('Không gọi được: ' + e.message, true); endCall(); }
+}
+function onIncoming(d){
+  const x = d.data();
+  if (x.state !== 'ringing' || Math.abs(Date.now() - x.at) > 60000 || (call && call.ref.id === d.id)) return;
+  if (call){ d.ref.update({ state:'busy' }).catch(() => {}); return; }
+  const c = call = { video:x.video, name:x.fromName, ref:d.ref, offer:x.offer };
+  callUI(x.fromName + (x.video ? ' đang gọi video…' : ' đang gọi thoại…'), true);
+  c.ring = ring(); c.timer = setTimeout(closeCall, 45000);
+  watchCall(c);
+}
+async function answerCall(){
+  const c = call;
+  if (!c || c.mine) return;
+  c.mine = true; quiet(); callUI('Đang kết nối…');
+  try {
+    await setupPeer(c);
+    await c.pc.setRemoteDescription({ type:'offer', sdp:c.offer });
+    await c.pc.setLocalDescription(await c.pc.createAnswer());
+    await iceReady(c.pc);
+    if (call !== c) return;
+    await c.ref.update({ state:'accepted', answer:c.pc.localDescription.sdp });
+  } catch(e){ toast('Không nghe được: ' + e.message, true); endCall(); }
+}
+function toggleTrack(kind, btn){
+  if (!call || !call.stream) return;
+  call.stream.getTracks().filter(t => t.kind === kind).forEach(t => { t.enabled = !t.enabled; btn.style.opacity = t.enabled ? 1 : .4; });
+}
+function closeCall(){
+  const c = call; if (!c) return;
+  quiet(); call = null;
+  if (c.unsub) c.unsub();
+  if (c.stream) c.stream.getTracks().forEach(t => t.stop());
+  if (c.pc) c.pc.close();
+  if ($c('callBox')) $c('callBox').remove();
+}
+async function endCall(state){
+  const c = call; if (!c) return;
+  closeCall();
+  try { await c.ref.update({ state:state || 'ended', offer:'', answer:'' }); } catch(e){}
 }
 
 /* ================= KHỞI ĐỘNG ================= */
