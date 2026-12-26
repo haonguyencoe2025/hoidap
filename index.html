@@ -1123,7 +1123,7 @@ function drawDetail(){
     <h1>${esc(q.title)}</h1>
     <div class="byline">${av(q.by)}<span><b>${esc(q.by)}</b> · ${esc(q.unit)}</span><span>· <span title="${fmt(q.at)}">${ago(q.at)}</span></span></div>
     <div class="fgrid">
-      ${DFIELDS.map(([key,l,ic]) => `<div class="fblock ${key === 'sukien' ? 'full' : ''}"><div class="fh">${ico(ic,16)}${l}</div><p>${legal((q.d || {})[key] || '')}</p></div>`).join('')}
+      ${DFIELDS.filter(([key]) => (q.d || {})[key]).map(([key,l,ic]) => `<div class="fblock ${key === 'sukien' ? 'full' : ''}"><div class="fh">${ico(ic,16)}${l}</div><p>${legal((q.d || {})[key] || '')}</p></div>`).join('')}
     </div>
     ${attHTML(q.attachments)}
     ${(q.tags && q.tags.length) ? `<div class="tagrow big">${q.tags.map(t => `<button class="tag" type="button" onclick="openTag('${t}')">#${esc(t)}</button>`).join('')}</div>` : ''}
@@ -1562,6 +1562,32 @@ async function delFiles(){
 
 /* ================= SAO LƯU & NHẬT KÝ THÀNH VIÊN ================= */
 let acts = [], members = [];
+async function importQA(input){
+  const f = input.files[0]; input.value = '';
+  if (!f || !isAdmin()) return;
+  let added = 0, skipped = 0;
+  try {
+    const list = JSON.parse(await f.text());
+    if (!confirm(`Nạp ${list.length} câu hỏi kèm đáp án chính thức?`)) return;
+    const now = Date.now(), by = profile.name, unit = profile.unit;
+    for (const [i, x] of list.entries()){
+      const q = db.collection('questions').doc(x.id), a = q.collection('answers').doc('a1');
+      const [qd, ad] = [await q.get(), await a.get()];
+      if (!qd.exists) await q.set({ cat:x.cat, title:x.title, d:{}, tags:[x.tag], by, unit, authorUid:me.uid, at:now - i*1000, answerCount:0, status:'open', follow:[], attachments:[], reportCount:0 });
+      if (ad.exists) skipped++;
+      else {
+        await a.set({ authorUid:me.uid, name:by, unit, text:x.text, at:now - i*1000, official:false, helpful:[], attachments:[], reportCount:0 });
+        added++;
+      }
+      await a.update({ official:true });
+      await q.update({ status:'official', answerCount:Math.max(1, (qd.exists && qd.data().answerCount) || 0) });
+      const st = document.getElementById('impStatus');
+      if (st) st.textContent = `Đang nạp ${i + 1}/${list.length}…`;
+    }
+    await logOnly(`Nạp ${added} câu hỏi có sẵn`);
+    toast(`Đã nạp ${added} câu, bỏ qua ${skipped} câu đã có.`);
+  } catch(e){ toast(`Dừng sau ${added} câu: ${e.message}`, true); }
+}
 function drawMembers(){
   const box = document.getElementById('memBox');
   if (!box) return;
@@ -1594,6 +1620,9 @@ function bkMount(){
       <input class="fin" id="memFind" placeholder="Tìm tên, đơn vị, số điện thoại" oninput="drawMembers()">
       <div id="memBox" style="overflow:auto;max-height:400px">Đang tải…</div>
     </div>
+    <div class="sect-h"><h2>Nạp câu hỏi có sẵn</h2></div>
+    <div class="card" style="padding:16px"><p>Chọn tệp bộ câu hỏi (.json). Câu đã nạp sẽ được bỏ qua.</p>
+      <input type="file" accept=".json" onchange="importQA(this)"><p id="impStatus" aria-live="polite"></p></div>
     <div class="sect-h"><h2>Sao lưu dữ liệu</h2></div>
     <div class="card" style="padding:16px">
       <p>Lần sao lưu gần nhất trên máy này: <b>${last ? fmt(last) : 'chưa có'}</b>${late ? ' · <b style="color:#C0392B">Nên sao lưu ngay</b>' : ''}</p>
