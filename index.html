@@ -1459,6 +1459,7 @@ async function drawTop(){
   const q = top('question'), a = top('answer');
   el.innerHTML = (q ? `<p>❓ Tích cực hỏi: <b>${q}</b></p>` : '') + (a ? `<p>💡 Tích cực trả lời: <b>${a}</b></p>` : '');
 }
+const isOnline = uid => onlineList.some(x => x.id === uid && Date.now() - (x.at ? x.at.toMillis() : Date.now()) < ONLINE_MS);
 function presStart(){
   if (presTimer || !me) return;
   countVisit(); presBeat(true);
@@ -1562,6 +1563,33 @@ async function delFiles(){
 
 /* ================= SAO LƯU & NHẬT KÝ THÀNH VIÊN ================= */
 let acts = [], members = [];
+async function scanDb(){
+  const box = document.getElementById('dbBox');
+  box.textContent = 'Đang đo…';
+  const rows = {}, enc = new TextEncoder();
+  const add = (name, snap) => {
+    const r = rows[name] || (rows[name] = { n:0, b:0 });
+    snap.docs.forEach(d => { r.n++; r.b += enc.encode(JSON.stringify(d.data())).length + 150; });
+  };
+  try {
+    for (const [c, label] of [['users','Thành viên'],['events','Thông báo'],['log','Nhật ký'],['presence','Trạng thái'],['stats','Lượt truy cập']]) add(label, await db.collection(c).get());
+    const qs = await db.collection('questions').get();
+    add('Câu hỏi', qs);
+    for (const q of qs.docs){
+      add('Trả lời', await q.ref.collection('answers').get());
+      add('Báo cáo', await q.ref.collection('reports').get());
+    }
+    add('Chat phòng chung', await db.collection('chats').doc('chung').collection('msgs').get());
+    const list = Object.entries(rows).sort((a,b) => b[1].b - a[1].b);
+    const total = list.reduce((a,[,r]) => a + r.b, 0), count = list.reduce((a,[,r]) => a + r.n, 0);
+    const pct = total / 1073741824 * 100;
+    box.innerHTML = `<p>Ước tính <b>${size(total)}</b> / 1 GB (${pct.toFixed(2)}%) · <b>${count}</b> bản ghi</p>
+      <progress value="${Math.min(pct,100)}" max="100" style="width:100%"></progress>
+      <table style="width:100%;text-align:left;font-size:13px;border-spacing:8px 4px"><tr><th>Loại dữ liệu</th><th>Số bản ghi</th><th>Dung lượng</th></tr>
+      ${list.map(([k,r]) => `<tr><td>${k}</td><td>${r.n}</td><td>${size(r.b)}</td></tr>`).join('')}</table>
+      <p style="font-size:12px">Chưa tính chỉ mục và tin nhắn riêng. Số chính xác xem tại Firebase Console.</p>`;
+  } catch(e){ box.textContent = 'Không đo được: ' + e.message; }
+}
 async function importQA(input){
   const f = input.files[0]; input.value = '';
   if (!f || !isAdmin()) return;
@@ -1620,6 +1648,8 @@ function bkMount(){
       <input class="fin" id="memFind" placeholder="Tìm tên, đơn vị, số điện thoại" oninput="drawMembers()">
       <div id="memBox" style="overflow:auto;max-height:400px">Đang tải…</div>
     </div>
+    <div class="sect-h"><h2>Dung lượng cơ sở dữ liệu</h2><button class="btn btn-ghost btn-sm" onclick="scanDb()">Đo dung lượng</button></div>
+    <div class="card" style="padding:16px" id="dbBox">Bấm “Đo dung lượng” để xem. Mỗi lần đo tốn lượt đọc bằng số bản ghi.</div>
     <div class="sect-h"><h2>Nạp câu hỏi có sẵn</h2></div>
     <div class="card" style="padding:16px"><p>Chọn tệp bộ câu hỏi (.json). Câu đã nạp sẽ được bỏ qua.</p>
       <input type="file" accept=".json" onchange="importQA(this)"><p id="impStatus" aria-live="polite"></p></div>
@@ -1718,7 +1748,7 @@ function chatStart(){
   cSubs = [
     roomRef('chung').onSnapshot(d => { if (d.exists) cRooms.chung = d.data(); chatNotify(); }, fail),
     db.collection('chats').where('members','array-contains',me.uid).onSnapshot(q => { q.docs.forEach(d => cRooms[d.id] = d.data()); chatNotify(); }, fail)
-    , db.collection('online').where('on','==',true).onSnapshot(q => { onlineList = q.docs.map(d => d.data()); drawOnline(); }, fail)
+    , db.collection('online').where('on','==',true).onSnapshot(q => { onlineList = q.docs.map(d => ({ id:d.id, ...d.data() })); drawOnline(); if (!cRoom) drawRooms(); }, fail)
     , db.collection('settings').doc('meet').onSnapshot(d => { const u = d.exists ? d.data().url : ''; meetUrl = MEET_RE.test(u) ? u : ''; }, fail)
     , db.collection('calls').where('to','==',me.uid).onSnapshot(q => q.docs.forEach(onIncoming), e => toast('Không nhận được cuộc gọi (kiểm tra Rules): ' + e.message, true))
   ];
@@ -1753,16 +1783,16 @@ function chatBack(){
 function drawRooms(){
   const list = $c('cList'); if (!list) return;
   const k = $c('cFind').value.toLowerCase();
-  const rows = cMembers.map(u => ({ id:roomId(u.id), title:u.name, sub:u.unit }))
+  const rows = cMembers.map(u => ({ id:roomId(u.id), title:u.name, sub:u.unit, on:isOnline(u.id) }))
     .filter(r => (r.title + ' ' + r.sub).toLowerCase().includes(k))
-    .sort((a,b) => ((cRooms[b.id]||{}).at||0) - ((cRooms[a.id]||{}).at||0));
+    .sort((a,b) => (b.on - a.on) || ((cRooms[b.id]||{}).at||0) - ((cRooms[a.id]||{}).at||0));
   rows.unshift({ id:'chung', title:'👥 Phòng chung', sub:'Tất cả thành viên' });
-  list.innerHTML = rows.map(r => `<button class="croom" onclick="openRoom('${r.id}')">${chatUnread(r.id) ? '🔴 ' : ''}<b>${esc(r.title)}</b><br><small>${esc((cRooms[r.id]||{}).last || r.sub)}</small></button>`).join('');
+  list.innerHTML = rows.map(r => `<button class="croom" onclick="openRoom('${r.id}')">${chatUnread(r.id) ? '🔴 ' : ''}${r.id === 'chung' ? '' : r.on ? '🟢 ' : '⚪ '}<b>${esc(r.title)}</b><br><small>${esc((cRooms[r.id]||{}).last || r.sub)}</small></button>`).join('');
 }
 function openRoom(id){
   cRoom = id; cMsgs = [];
   const u = cMembers.find(x => roomId(x.id) === id);
-  $c('chatPane').innerHTML = `<div class="chd"><button onclick="chatBack()" aria-label="Quay lại">←</button><b>${id === 'chung' ? 'Phòng chung' : esc(u && u.name)}</b>${id === 'chung' ? '' : `<button onclick="startCall(false)" aria-label="Gọi thoại">📞</button><button onclick="startCall(true)" aria-label="Gọi video">📹</button>`}<button onclick="meet()" aria-label="Họp nhóm">👥</button><button onclick="chatClose()" aria-label="Đóng">✕</button></div>
+  $c('chatPane').innerHTML = `<div class="chd"><button onclick="chatBack()" aria-label="Quay lại">←</button><b>${id === 'chung' ? 'Phòng chung' : (u && isOnline(u.id) ? '🟢 ' : '⚪ ') + esc(u && u.name)}</b>${id === 'chung' ? '' : `<button onclick="startCall(false)" aria-label="Gọi thoại">📞</button><button onclick="startCall(true)" aria-label="Gọi video">📹</button>`}<button onclick="meet()" aria-label="Họp nhóm">👥</button><button onclick="chatClose()" aria-label="Đóng">✕</button></div>
     <div class="cbody" id="cMsgs">Đang tải…</div><div id="cRep" class="cq"></div>
     <div id="cEmo" hidden>${EMOJI.map(e => `<button onclick="addEmo('${e}')">${e}</button>`).join('')}</div>
     <div class="cin"><button onclick="$c('cEmo').hidden=!$c('cEmo').hidden" aria-label="Biểu tượng cảm xúc">😊</button>
