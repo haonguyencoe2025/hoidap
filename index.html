@@ -367,11 +367,20 @@ body.dark .atts a{background:#1E2C44}
 .cin{display:flex;align-items:flex-end;padding:6px;border-top:1px solid var(--border)}
 #cText{flex:1;min-width:0;resize:none;border:1px solid var(--border);border-radius:12px;padding:8px;background:var(--bg);color:var(--text);font:inherit}
 .toast{z-index:2100}
-.author{text-align:center;white-space:nowrap;padding:18px 8px calc(96px + env(safe-area-inset-bottom,0px));font-size:clamp(10px,3.1vw,12px);color:var(--muted)}
+.author{white-space:nowrap}
+.author::before{content:'·';margin-right:12px}
+.foot-in{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+@media (max-width:760px){.foot-in{justify-content:center;text-align:center}.author{font-size:12px}.author::before{content:none}}
 .author a{color:var(--primary);font-weight:600;text-decoration:none}
 .author b{color:var(--text)}
 .hero-logo{position:absolute;right:24px;top:0;width:clamp(150px,19vw,230px);height:auto;aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 5px rgba(255,255,255,.9),0 12px 36px rgba(0,0,0,.35)}
 @media (max-width:900px){.hero-logo{position:static;display:block;width:clamp(96px,28vw,140px);margin:0 auto 18px}}
+.ans-text,.fblock p,.article h1{text-align:justify}
+.rt-bar{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.rt-bar input[type=color]{width:28px;height:20px;border:0;padding:0;background:none;vertical-align:middle}
+.rt-ed{min-height:120px;max-height:50vh;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--card);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:8px}
+.rt-ed img,.ans-text img{max-width:100%;height:auto;border-radius:8px}
+.rt-ed:empty::before{content:attr(data-ph);color:var(--muted)}
 </style>
 </head>
 <body>
@@ -382,6 +391,7 @@ body.dark .atts a{background:#1E2C44}
 <footer class="foot"><div class="foot-in">
   <span class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6.2A2.7 2.7 0 0 1 6.7 3.5h10.6A2.7 2.7 0 0 1 20 6.2v7.6a2.7 2.7 0 0 1-2.7 2.7H11l-4.6 3.9v-3.9h-.1A2.7 2.7 0 0 1 4 13.8z" fill="#fff"/><path d="M9.4 8.2a2.6 2.6 0 1 1 3.5 2.4c-.7.3-.9.8-.9 1.4" stroke="#1B4F8A" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="15.2" r="1.1" fill="#1B4F8A"/></svg></span>
   <span><b>Hỏi đáp nghiệp vụ QLTT</b> · Dành cho lực lượng Quản lý thị trường</span>
+  <span class="author">Tác giả: <b>Nguyễn Văn Hảo</b> · Zalo <a href="https://zalo.me/0913294532" target="_blank" rel="noopener">0913294532</a></span>
 </div></footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -502,6 +512,142 @@ function hl(text, q){
 }
 const legal = s => esc(s).replace(/\b(\d{1,4}\/\d{4}\/[A-Za-zĐđ0-9\-]+)/g, m =>
   `<a class="legal" href="https://thuvienphapluat.vn/van-ban/tim-kiem?keyword=${encodeURIComponent(m)}" target="_blank" rel="noopener">${m}</a>`);
+/* ================= ĐỊNH DẠNG CHỮ & SỬA NỘI DUNG ================= */
+const RT = '<!--rt-->';
+// Chỉ giữ lại thẻ và kiểu chữ an toàn, bỏ mọi thuộc tính khác
+function rtClean(html, links){
+  const walk = n => {
+    if (n.nodeType === 3) return links ? legal(n.textContent) : esc(n.textContent);
+    if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.tagName)) return '';
+    let tag = n.tagName.toLowerCase();
+    if (tag === 'br') return '<br>';
+    if (tag === 'img'){
+      const src = n.getAttribute('src') || '';
+      return /^(https:|blob:)/i.test(src) ? `<img src="${esc(src)}" alt="Ảnh chèn trong bài">` : '';
+    }
+    if (tag === 'a'){
+      const href = n.getAttribute('href') || '', was = links;
+      links = false;
+      const label = [...n.childNodes].map(walk).join('');
+      links = was;
+      return /^https?:\/\//i.test(href) ? `<a href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : label;
+    }
+    const inner = [...n.childNodes].map(walk).join('');
+    if (tag === 'font') tag = 'span';
+    if (!['b','strong','i','em','u','div','p','span'].includes(tag)) return inner;
+    const st = n.style, css = [], color = st.color || n.getAttribute('color') || '', al = st.textAlign || n.getAttribute('align') || '';
+    if (/^(#[0-9a-f]{3,6}|rgb\([\d, ]+\)|[a-z]+)$/i.test(color)) css.push('color:' + color);
+    if (/^(left|right|center|justify)$/.test(al)) css.push('text-align:' + al);
+    if (/^(bold|normal|[1-9]00)$/.test(st.fontWeight)) css.push('font-weight:' + st.fontWeight);
+    if (/^(italic|normal)$/.test(st.fontStyle)) css.push('font-style:' + st.fontStyle);
+    if (/underline/.test(st.textDecoration || st.textDecorationLine || '')) css.push('text-decoration:underline');
+    const fs = st.fontSize || ['','x-small','small','medium','large','x-large','xx-large','xxx-large'][n.getAttribute('size')] || '';
+    if (/^(x{0,3}-?(small|large)|medium|(1\d|2\d|3[0-6])px)$/.test(fs)) css.push('font-size:' + fs);
+    return `<${tag}${css.length ? ` style="${css.join(';')}"` : ''}>${inner}</${tag}>`;
+  };
+  return [...new DOMParser().parseFromString(html, 'text/html').body.childNodes].map(walk).join('');
+}
+const rich = t => String(t || '').startsWith(RT) ? rtClean(t.slice(RT.length), true) : legal(t || '');
+function rtValue(el){
+  const plain = (el.innerText || el.textContent).trim();
+  const h = rtClean(el.innerHTML);
+  if (!plain && !h.includes('<img')) return '';
+  return /<(b|strong|i|em|u|a|img)\b|style=/.test(h) ? RT + h : plain;
+}
+function rtPaste(e){
+  e.preventDefault();
+  document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+}
+function rtCmd(id, cmd, val){
+  const el = document.getElementById(id);
+  if (!el.contains(getSelection().anchorNode)) el.focus();
+  document.execCommand('styleWithCSS', false, true);
+  document.execCommand(cmd, false, val);
+}
+let rtRange = null;
+// Nhớ vị trí con trỏ vì hộp thoại chọn ảnh, nhập link làm mất vùng chọn
+function rtKeep(id){
+  const el = document.getElementById(id), sel = getSelection();
+  rtRange = sel.rangeCount && el.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+}
+function rtBack(id){
+  const el = document.getElementById(id), sel = getSelection();
+  el.focus();
+  const r = rtRange || document.createRange();
+  if (!rtRange){ r.selectNodeContents(el); r.collapse(false); }
+  sel.removeAllRanges(); sel.addRange(r);
+}
+// Trình duyệt chỉ có 7 mức cỡ chữ: đánh dấu bằng mức 7 rồi đổi sang đúng số
+function rtSize(id, px){
+  rtBack(id);
+  if (getSelection().isCollapsed) return toast('Hãy bôi đen chữ cần đổi cỡ trước.', true);
+  document.execCommand('styleWithCSS', false, false);
+  document.execCommand('fontSize', false, '7');
+  document.getElementById(id).querySelectorAll('font[size="7"]').forEach(f => {
+    f.removeAttribute('size');
+    f.querySelectorAll('[style]').forEach(c => c.style.fontSize = '');
+    f.style.fontSize = px + 'px';
+  });
+}
+function rtLink(id){
+  rtKeep(id);
+  let url = (prompt('Dán đường dẫn (link):', 'https://') || '').trim();
+  if (!url || url === 'https://') return;
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  rtBack(id);
+  if (getSelection().isCollapsed) document.execCommand('insertHTML', false, `<a href="${esc(url)}">${esc(url)}</a>&nbsp;`);
+  else document.execCommand('createLink', false, url);
+}
+async function rtImg(id, input){
+  const f = input.files[0]; input.value = '';
+  if (!f) return;
+  if (f.size > 5*1048576) return toast('Ảnh tối đa 5 MB.', true);
+  toast('Đang tải ảnh…');
+  try {
+    const [a] = await uploadFiles([f], 'inline/' + me.uid);
+    if (!document.getElementById(id)) return;
+    rtBack(id);
+    document.execCommand('insertImage', false, a.url);
+  } catch(e){ toast('Chưa chèn được ảnh: ' + e.message, true); }
+}
+function rtBar(id){
+  const b = (label, cmd, title) => `<button type="button" class="btn btn-ghost btn-sm" title="${title}" aria-label="${title}" onmousedown="event.preventDefault()" onclick="rtCmd('${id}','${cmd}')">${label}</button>`;
+  const ic = w => `<svg width="16" height="14" viewBox="0 0 16 14" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="${w}"/></svg>`;
+  return `<div class="rt-bar">${b('<b>B</b>','bold','Đậm')}${b('<i>I</i>','italic','Nghiêng')}${b('<u>U</u>','underline','Gạch chân')}${b('Thường','removeFormat','Chữ thường, bỏ định dạng')}
+    <select class="sel" aria-label="Cỡ chữ" onmousedown="rtKeep('${id}')" ontouchstart="rtKeep('${id}')" onchange="rtSize('${id}',this.value);this.selectedIndex=0"><option value="" disabled selected>Cỡ chữ</option>${[12,13,14,15,16,18,20,22,24,28,32].map(n => `<option value="${n}">${n}</option>`).join('')}</select>
+    <button type="button" class="btn btn-ghost btn-sm" onmousedown="event.preventDefault()" onclick="rtLink('${id}')">🔗 Link</button>
+    <button type="button" class="btn btn-ghost btn-sm" onmousedown="event.preventDefault()" onclick="rtKeep('${id}');this.nextElementSibling.click()">🖼 Ảnh</button><input type="file" accept="image/*" hidden onchange="rtImg('${id}',this)">
+    <label class="btn btn-ghost btn-sm">Màu <input type="color" value="#c0392b" onchange="rtCmd('${id}','foreColor',this.value)"></label>
+    ${b(ic('M1 2h14M1 7h9M1 12h12'),'justifyLeft','Căn trái')}${b(ic('M1 2h14M4 7h8M2 12h12'),'justifyCenter','Căn giữa')}${b(ic('M1 2h14M6 7h9M3 12h12'),'justifyRight','Căn phải')}${b(ic('M1 2h14M1 7h14M1 12h14'),'justifyFull','Căn đều')}</div>`;
+}
+function editOpen(aid){
+  const q = findQ(), a = aid && answers.find(x => x.id === aid);
+  if (!isAdmin() || !q || (aid && !a) || document.getElementById('edBox')) return;
+  const form = a
+    ? `<h3>Sửa câu trả lời</h3>${rtBar('edText')}<div id="edText" class="rt-ed" contenteditable="true" onpaste="rtPaste(event)">${String(a.text).startsWith(RT) ? rtClean(a.text.slice(RT.length)) : esc(a.text).replace(/\n/g,'<br>')}</div>`
+    : `<h3>Sửa câu hỏi</h3><textarea id="edTitle" rows="3">${esc(q.title)}</textarea>${DFIELDS.filter(([k]) => (q.d || {})[k]).map(([k,l]) => `<label class="lbl">${l}</label><textarea data-k="${k}" rows="4">${esc(q.d[k])}</textarea>`).join('')}`;
+  document.body.insertAdjacentHTML('beforeend', `<div id="edBox" style="position:fixed;inset:0;z-index:1500;background:#0008;display:flex;align-items:center;justify-content:center;padding:12px">
+    <div class="card reply" style="width:min(720px,100%);max-height:92vh;overflow:auto;margin:0">${form}
+    <p><button class="btn btn-primary btn-sm" type="button" onclick="editSave('${q.id}','${aid || ''}')">Lưu</button> <button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('edBox').remove()">Hủy</button></p></div></div>`);
+}
+async function editSave(qid, aid){
+  const ref = db.collection('questions').doc(qid);
+  try {
+    if (aid){
+      const text = rtValue(document.getElementById('edText'));
+      if (!text) return toast('Nội dung không được để trống.', true);
+      await ref.collection('answers').doc(aid).update({ text });
+    } else {
+      const data = { title:document.getElementById('edTitle').value.trim() };
+      if (!data.title) return toast('Câu hỏi không được để trống.', true);
+      document.querySelectorAll('#edBox textarea[data-k]').forEach(t => data['d.' + t.dataset.k] = t.value.trim());
+      await ref.update(data);
+    }
+    document.getElementById('edBox').remove();
+    toast('Đã lưu.');
+    logOnly(aid ? 'Sửa câu trả lời' : 'Sửa câu hỏi').catch(() => {});
+  } catch(e){ toast('Chưa lưu được: ' + e.message, true); }
+}
 function statusOf(q){
   if (q.status === 'official') return ['official','Đã chốt đáp án'];
   if ((q.answerCount || 0) > 0) return ['answered','Đã có trả lời'];
@@ -689,8 +835,7 @@ function renderMain(){
   if (!me || view === 'auth'){ app.innerHTML = authView(); return; }
   const views = { list:listView, ask:askView, detail:detailView, admin:adminView };
   app.innerHTML = views[view]();
-  if (view === 'list'){ drawList(); drawOnline(); drawTop();
-    app.insertAdjacentHTML('beforeend', `<footer class="author">Tác giả: <b>Nguyễn Văn Hảo</b> · Zalo <a href="https://zalo.me/0913294532" target="_blank" rel="noopener">0913294532</a></footer>`); }
+  if (view === 'list'){ drawList(); drawOnline(); drawTop(); }
   if (view === 'detail'){ drawDetail(); drawAnswers(); drawRelated(); }
   if (view === 'admin'){ drawAdmin(); monMount(); bkMount(); }
   if (view === 'ask') updateProgress();
@@ -1100,7 +1245,8 @@ function detailView(){
   <div id="danswers"></div>
   <div class="card reply">
     <h3><span class="step-ic">${ico('msg',18)}</span>Viết trả lời</h3>
-    <textarea id="replyText" placeholder="Nêu căn cứ pháp lý cụ thể (số hiệu văn bản, điều, khoản) nếu có."></textarea>
+    ${rtBar('replyText')}
+    <div id="replyText" class="rt-ed" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Nội dung trả lời" data-ph="Nêu căn cứ pháp lý cụ thể (số hiệu văn bản, điều, khoản) nếu có." onpaste="rtPaste(event)"></div>
     <button type="button" class="btn btn-ghost btn-sm" onclick="toggleReplyEmo()">😊 Biểu cảm</button>
     <div id="replyEmoBox" hidden></div>
     <div class="filebox"><input type="file" accept="image/*" multiple onchange="pickFiles(this,'reply')"><span id="replyInfo">Chưa chọn ảnh.</span></div>
@@ -1132,6 +1278,7 @@ function drawDetail(){
   el.innerHTML = `<article class="card article" style="--c:${SC[k]}">
     <div class="qtop"><span class="pill p-${k}">${t}</span><span class="catchip">${ico(catIco(q.cat),13)}${esc(q.cat)}</span></div>
     <h1>${esc(q.title)}</h1>
+    ${isAdmin() ? '<p><button class="btn btn-ghost btn-sm" type="button" onclick="editOpen()">✏️ Sửa câu hỏi</button></p>' : ''}
     <div class="byline">${av(q.by)}<span><b>${esc(q.by)}</b> · ${esc(q.unit)}</span><span>· <span title="${fmt(q.at)}">${ago(q.at)}</span></span></div>
     <div class="fgrid">
       ${DFIELDS.filter(([key]) => (q.d || {})[key]).map(([key,l,ic]) => `<div class="fblock ${key === 'sukien' ? 'full' : ''}"><div class="fh">${ico(ic,16)}${l}</div><p>${legal((q.d || {})[key] || '')}</p></div>`).join('')}
@@ -1163,12 +1310,13 @@ function answerHTML(a){
   return `<div class="ans ${a.official ? 'off' : ''}">
     <div class="ans-h">${av(a.name)}<div class="who"><b>${esc(a.name)}</b><small>${esc(a.unit)} · ${ago(a.at)}</small></div>
       ${a.official ? `<span class="off-badge">${ico('medal',14)} Đáp án chính thức</span>` : ''}</div>
-    <div class="ans-text">${legal(a.text)}</div>
+    <div class="ans-text">${rich(a.text)}</div>
     ${attHTML(a.attachments)}
     <div class="ans-f">
       <button class="vote ${voted ? 'on' : ''}" type="button" onclick="helpful('${a.id}')">👍 Ủng hộ · ${(a.helpful || []).length}</button>
       <button class="vote ${(a.unhelpful || []).includes(me.uid) ? 'on' : ''}" type="button" onclick="helpful('${a.id}', true)">👎 Không ủng hộ · ${(a.unhelpful || []).length}</button>
       <button class="btn btn-ghost btn-sm" type="button" onclick="report('${a.id}')">${ico('flag',14)} Báo cáo</button>
+      ${isAdmin() ? `<button class="btn btn-ghost btn-sm" type="button" onclick="editOpen('${a.id}')">✏️ Sửa</button>` : ''}
       ${isAdmin() ? `<button class="btn btn-ghost btn-sm" type="button" onclick="official('${a.id}')">${ico('medal',14)} ${a.official ? 'Bỏ chính thức' : 'Đánh dấu chính thức'}</button>
       <button class="btn btn-danger btn-sm" type="button" onclick="modDelete('${cur}','${a.id}')">${ico('trash',14)} ${pa ? 'Bấm lần nữa' : 'Xóa'}</button>` : ''}
     </div>
@@ -1257,8 +1405,8 @@ async function pwSave(){
 }
 function replyEmo(e){
   const t = document.getElementById('replyText');
-  t.setRangeText(e, t.selectionStart, t.selectionEnd, 'end');
-  t.focus();
+  if (!t.contains(getSelection().anchorNode)) t.focus();
+  document.execCommand('insertText', false, e);
 }
 function toggleReplyEmo(){
   const box = document.getElementById('replyEmoBox');
@@ -1267,7 +1415,7 @@ function toggleReplyEmo(){
 }
 async function answer(){
   const el = document.getElementById('replyText');
-  const text = el.value.trim();
+  const text = rtValue(el);
   if (!text && !picked.reply.length) return toast('Nhập nội dung hoặc đính kèm ảnh.', true);
   const q = findQ();
   if (!q) return;
@@ -1289,7 +1437,7 @@ async function answer(){
     batch.set(db.collection('events').doc(), { type:'answer', qid:cur, title:q.title, by:profile.name, authorUid:me.uid, at:now });
     logBatch(batch, 'Trả lời: ' + q.title.slice(0, 80));
     await batch.commit();
-    el.value = '';
+    el.innerHTML = '';
     picked.reply = [];
     document.getElementById('replyInfo').textContent = 'Chưa chọn ảnh.';
     toast('Đã gửi trả lời.');
@@ -1483,11 +1631,25 @@ function presTick(){
   presBeat(true); setLS('qltt_visit_' + me.uid, Date.now());
 }
 let onlineList = [];
+const onlineNames = {};
+let namesLoading = false;
+async function loadOnlineNames(on){
+  if (namesLoading) return;
+  namesLoading = true;
+  try {
+    (await db.collection('users').get()).docs.forEach(d => onlineNames[d.id] = d.data().name || '');
+    on.forEach(x => { if (!(x.id in onlineNames)) onlineNames[x.id] = ''; });
+    namesLoading = false;
+    drawOnline();
+  } catch(e){ namesLoading = false; console.warn(e); }
+}
 function drawOnline(){
   const el = document.getElementById('onlineNow');
   if (!el) return;
-  const n = onlineList.filter(x => Date.now() - (x.at ? x.at.toMillis() : Date.now()) < ONLINE_MS).length;
-  el.textContent = n ? `🟢 ${n} người đang online` : '';
+  const on = onlineList.filter(x => Date.now() - (x.at ? x.at.toMillis() : Date.now()) < ONLINE_MS);
+  if (on.some(x => !(x.id in onlineNames))) loadOnlineNames(on);
+  const names = on.map(x => onlineNames[x.id]).filter(Boolean).sort((a,b) => a.localeCompare(b, 'vi'));
+  el.textContent = on.length ? `🟢 ${on.length} người đang online${names.length ? ' (' + names.join(', ') + ')' : ''}` : '';
 }
 let topCache = null;
 async function drawTop(){
@@ -1573,7 +1735,7 @@ async function scanStore(){
   box.textContent = 'Đang quét…';
   try {
     const [all, used] = await Promise.all([listAllFiles(store.ref()), usedPaths()]);
-    files = all.map(f => ({ ...f, used: used.has(f.path) || f.path.startsWith('chat/') })).sort((a,b) => b.size - a.size);
+    files = all.map(f => ({ ...f, used: used.has(f.path) || f.path.startsWith('chat/') || f.path.startsWith('inline/') })).sort((a,b) => b.size - a.size);
     drawStore();
   } catch(e){ box.textContent = 'Không quét được (kiểm tra Storage Rules): ' + e.message; }
 }
