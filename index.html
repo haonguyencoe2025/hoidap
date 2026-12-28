@@ -511,7 +511,7 @@ function hl(text, q){
   return s;
 }
 const legal = s => esc(s).replace(/\b(\d{1,4}\/\d{4}\/[A-Za-zĐđ0-9\-]+)/g, m =>
-  `<a class="legal" href="https://thuvienphapluat.vn/van-ban/tim-kiem?keyword=${encodeURIComponent(m)}" target="_blank" rel="noopener">${m}</a>`);
+  `<a class="legal" href="https://thuvienphapluat.vn/phap-luat/tim-van-ban.aspx?keyword=${encodeURIComponent(m)}&area=2&type=0&match=False&vc=True&lan=1" target="_blank" rel="noopener">${m}</a>`);
 /* ================= ĐỊNH DẠNG CHỮ & SỬA NỘI DUNG ================= */
 const RT = '<!--rt-->';
 // Chỉ giữ lại thẻ và kiểu chữ an toàn, bỏ mọi thuộc tính khác
